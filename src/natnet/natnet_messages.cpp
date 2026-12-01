@@ -189,6 +189,7 @@ void DataFrameMessage::deserialize(
   // to the ModelFrame object as well as the NatNetVersion
   mocap_optitrack::ModelFrame* dataFrame = &(dataModel->dataFrame);
   mocap_optitrack::Version const& NatNetVersion = dataModel->getNatNetVersion();
+  const bool hasSectionSizes = NatNetVersion >= mocap_optitrack::Version("4.1");
 
   // Next 4 bytes is the number of data sets (markersets, rigidbodies, etc)
   int numMarkerSets = 0;
@@ -197,7 +198,7 @@ void DataFrameMessage::deserialize(
   ROS_DEBUG("Marker set count: %d", numMarkerSets);
   dataFrame->markerSets.resize(numMarkerSets);
 
-  if (NatNetVersion.v_major >= 4 and NatNetVersion.v_minor > 0) {
+  if (hasSectionSizes) {
     // NatNet version > 4.0: size of all data for this data type (in bytes);
     msgBufferIter += 4;
   }
@@ -235,7 +236,7 @@ void DataFrameMessage::deserialize(
   dataFrame->otherMarkers.resize(numUnlabeledMarkers);
   ROS_DEBUG("Unlabled marker count: %d", numUnlabeledMarkers);
 
-  if (NatNetVersion.v_major >= 4 and NatNetVersion.v_minor > 0) {
+  if (hasSectionSizes) {
     // NatNet version > 4.0: size of all data for this data type (in bytes);
     msgBufferIter += 4;
   }
@@ -258,7 +259,7 @@ void DataFrameMessage::deserialize(
   dataFrame->rigidBodies.resize(numRigidBodies);
   ROS_DEBUG("Rigid count: %d", numRigidBodies);
 
-  if (NatNetVersion.v_major >= 4 and NatNetVersion.v_minor > 0) {
+  if (hasSectionSizes) {
     // NatNet version > 4.0: size of all data for this data type (in bytes);
     msgBufferIter += 4;
   }
@@ -280,11 +281,8 @@ void DataFrameMessage::deserialize(
     utilities::read_and_seek(msgBufferIter, numSkeletons);
     ROS_DEBUG("Skeleton count: %d", numSkeletons);
 
-    // TODO: check how to handle skeletons
-//    if (NatNetVersion > mocap_optitrack::Version("4.0")){
-//      // version > 4.0: size of all data for this data type (in bytes);
-//      msgBufferIter += 4;
-//    }
+    if (hasSectionSizes)
+      utilities::seek(msgBufferIter, 4);
 
     // Loop through skeletons
     for (int j=0; j < numSkeletons; j++)
@@ -309,33 +307,27 @@ void DataFrameMessage::deserialize(
     } // next skeleton
   }
 
-//  // assets (NatNet version 4.0 and later)  // TODO: finish this part
-//  if (NatNetVersion >= mocap_optitrack::Version("4.0"))
-//  {
-//    ROS_ERROR("*** ASSETS ***");
-//        int numAssets = 0;
-//        utilities::read_and_seek(msgBufferIter, numAssets);
-//        ROS_ERROR("Asset count: %d", numAssets);
-//
-//        // version > 4.0: size of all data for this data type (in bytes);
-//        msgBufferIter += 4;
-//
-//        // Loop through assets
-//        for (int j=0; j < numAssets; j++)
-//        {
-//
-//        }
-//  }
+  // NatNet 4.1 adds a length-prefixed asset section before labeled markers.
+  // Assets are not published, but must be skipped to locate the marker data.
+  if (hasSectionSizes)
+  {
+    int numAssets = 0;
+    int assetBytes = 0;
+    utilities::read_and_seek(msgBufferIter, numAssets);
+    utilities::read_and_seek(msgBufferIter, assetBytes);
+    utilities::seek(msgBufferIter, assetBytes);
+  }
 
   // Labeled markers (NatNet version 2.3 and later)
-  // TODO: like skeletons, labeled markers are not accounted for
-  //       in the data model. They are being parsed but not recorded.
+  dataFrame->labeledMarkers.clear();
   if (NatNetVersion >= mocap_optitrack::Version("2.3"))
   {
     ROS_DEBUG("*** LABELED MARKERS ***");
     int numLabeledMarkers = 0;
     utilities::read_and_seek(msgBufferIter, numLabeledMarkers);
     ROS_DEBUG("Labeled marker count: %d", numLabeledMarkers);
+    if (hasSectionSizes)
+      utilities::seek(msgBufferIter, 4);
 
     // Loop through labeled markers
     for (int j=0; j < numLabeledMarkers; j++)
@@ -347,6 +339,9 @@ void DataFrameMessage::deserialize(
 
       mocap_optitrack::Marker marker;
       utilities::read_and_seek(msgBufferIter, marker);
+      mocap_optitrack::LabeledMarker labeledMarker;
+      labeledMarker.id = static_cast<uint32_t>(id);
+      labeledMarker.position = marker;
       
       float size;
       utilities::read_and_seek(msgBufferIter, size);
@@ -358,6 +353,7 @@ void DataFrameMessage::deserialize(
         utilities::read_and_seek(msgBufferIter, params);
         // marker was not visible (occluded) in this frame
         bool bOccluded = (params & 0x01) != 0;
+        labeledMarker.occluded = bOccluded;
         // position provided by point cloud solve     
         bool bPCSolved = (params & 0x02) != 0;
         // position provided by model solve
@@ -366,10 +362,13 @@ void DataFrameMessage::deserialize(
         {
           // marker has an associated model
           bool bHasModel = (params & 0x08) != 0;
+          labeledMarker.hasModel = bHasModel;
           // marker is an unlabeled marker
           bool bUnlabeled = (params & 0x10) != 0;   
+          labeledMarker.unlabeled = bUnlabeled;
           // marker is an active marker 
           bool bActiveMarker = (params & 0x20) != 0;
+          labeledMarker.active = bActiveMarker;
         }
       }
 
@@ -386,6 +385,7 @@ void DataFrameMessage::deserialize(
         utilities::read_and_seek(msgBufferIter, residual);
         ROS_DEBUG("    Residual:  %3.2f", residual);
       }
+      dataFrame->labeledMarkers.push_back(labeledMarker);
     }
   }
 
@@ -397,6 +397,8 @@ void DataFrameMessage::deserialize(
     int numForcePlates;
     utilities::read_and_seek(msgBufferIter, numForcePlates);
     ROS_DEBUG("Force plate count: %d", numForcePlates);
+    if (hasSectionSizes)
+      utilities::seek(msgBufferIter, 4);
     for (int iForcePlate = 0; iForcePlate < numForcePlates; iForcePlate++)
     {
         // ID
@@ -433,6 +435,8 @@ void DataFrameMessage::deserialize(
     int numDevices;
     utilities::read_and_seek(msgBufferIter, numDevices);
     ROS_DEBUG("Device count: %d", numDevices);
+    if (hasSectionSizes)
+      utilities::seek(msgBufferIter, 4);
 
     for (int iDevice = 0; iDevice < numDevices; iDevice++)
     {
@@ -534,8 +538,7 @@ void MessageDispatcher::dispatch(
   // ROS_DEBUG("Message ID: %d", packet->messageId);
   // ROS_DEBUG("Byte count : %d", (int)msgBuffer.size());
 
-  if (packet->messageId == natnet::MessageType::ModelDef ||
-      packet->messageId == natnet::MessageType::FrameOfData)
+  if (packet->messageId == natnet::MessageType::FrameOfData)
   {
     if (dataModel->hasServerInfo())
     {
