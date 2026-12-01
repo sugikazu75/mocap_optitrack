@@ -31,6 +31,7 @@
 #define __MOCAP_OPTITRACK_DATA_MODEL_H__
 
 #include <string>
+#include <cstdint>
 #include <vector>
 
 #include <mocap_optitrack/version.h>
@@ -45,6 +46,17 @@ struct Marker
   float x;
   float y;
   float z;
+};
+
+struct LabeledMarker
+{
+  uint32_t id = 0;
+  Marker position;
+  bool occluded = false;
+  // Fail closed when the protocol does not supply classification (pre-3.0).
+  bool hasModel = true;
+  bool unlabeled = false;
+  bool active = true;
 };
 
 struct __attribute__((__packed__)) Pose
@@ -102,6 +114,7 @@ struct ModelFrame
 
   std::vector<MarkerSet> markerSets;
   std::vector<Marker> otherMarkers;
+  std::vector<LabeledMarker> labeledMarkers;
   std::vector<RigidBody> rigidBodies;
 
   float latency;

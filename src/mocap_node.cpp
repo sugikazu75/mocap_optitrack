@@ -33,6 +33,7 @@
 #include <mocap_optitrack/data_model.h>
 #include <mocap_optitrack/mocap_config.h>
 #include <mocap_optitrack/rigid_body_publisher.h>
+#include <mocap_optitrack/marker_publisher.h>
 #include <mocap_optitrack/MocapOptitrackConfig.h>
 #include "natnet/natnet_messages.h"
 
@@ -50,7 +51,7 @@ public:
   OptiTrackRosBridge(ros::NodeHandle& nh,
                      ServerDescription const& serverDescr,
                      PublisherConfigurations const& pubConfigs) :
-    nh(nh), server(ros::NodeHandle("~/optitrack_config"))
+    nh(nh), markerPublisher(nh), server(ros::NodeHandle("~/optitrack_config"))
   {
     server.setCallback(boost::bind(&OptiTrackRosBridge::reconfigureCallback, this, _1, _2));
     serverDescription = serverDescr;
@@ -133,6 +134,7 @@ public:
           // rigid bodies in the data model
           ros::Time time = ros::Time::now();
           publishDispatcherPtr->publish(time, dataModel.dataFrame.rigidBodies);
+          markerPublisher.publish(time, dataModel.dataFrame, dataModel.getNatNetVersion());
 
           // Clear out the model to prepare for the next frame of data
           dataModel.clear();
@@ -174,6 +176,7 @@ private:
   DataModel dataModel;
   std::unique_ptr<UdpMulticastSocket> multicastClientSocketPtr;
   std::unique_ptr<RigidBodyPublishDispatcher> publishDispatcherPtr;
+  MarkerPublisher markerPublisher;
   dynamic_reconfigure::Server<MocapOptitrackConfig> server;
   bool initialized;
 };

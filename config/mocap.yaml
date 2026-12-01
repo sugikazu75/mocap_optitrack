@@ -17,6 +17,17 @@ rigid_bodies:
         tf: tf
         child_frame_id: Robot_2/base_link
         parent_frame_id: world
+marker_config:
+        # Standalone passive (reflective) markers only, NatNet 3.0+.
+        # geometry_msgs/PointStamped, one topic per NatNet marker ID:
+        # ~markers/id_<ID>/point
+        # Asset markers (including rigid bodies) and active markers are excluded.
+        # Standalone passive marker IDs can change after occlusion.
+        # Legacy points without classification flags are not published.
+        enabled: true
+        # Uses the same axis conversion as rigid body poses; units are meters.
+        frame_id: world
+        topic_prefix: markers
 optitrack_config:
         multicast_address: 224.0.0.1
         command_port: 1510
